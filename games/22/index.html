@@ -218,10 +218,101 @@ async function doOp(op){if(S.busy||K.over||!$('ovDlg').hidden||!S.st)return;cons
  S.busy=false;}
 function undo(){if(S.busy||!S.hist||!S.hist.length)return;S.st=S.hist.pop();S.steps++;K.SFX.click();draw();K.center(eqTxt(S.st));K.hud();}
 </script>
-<script>window.__WEB={"trial": 5, "sub": "https://www.facebook.com/cheng.wei.xiang.885614/subscribenow", "post": "https://www.facebook.com/groups/1500856811786795/posts/1678379827367825", "postLabel": "", "home": "https://scratchinai01.github.io/skills-hub/games/", "name": "方程式天平", "nn": "22"};(function(){var API='https://asia-east1-payfirebase.cloudfunctions.net/gamesUnlock/api/';
+<script>window.__WEB={"trial": 5, "sub": "https://www.facebook.com/cheng.wei.xiang.885614/subscribenow", "post": "https://www.facebook.com/groups/1500856811786795/posts/1678379827367825", "postLabel": "", "home": "https://scratchinai01.github.io/skills-hub/games/", "name": "方程式天平", "nn": "22"};window.__FBK={"nn": "22", "name": "方程式天平", "ver": "ae1a46dd", "mode": "trial"};(function(){var API='https://asia-east1-payfirebase.cloudfunctions.net/gamesUnlock/api/';
 function post(p,b){return fetch(API+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),cache:'no-store'}).catch(function(){throw 0}).then(function(r){if(r.status===403)throw 403;if(!r.ok)throw 0;return r;});}
 window.__webKey=function(code){return post('check',{code:code});};
 window.__webDecrypt=function(code,nn){return post('full',{code:code,nn:nn||(window.__WEB&&window.__WEB.nn)}).then(function(r){return r.text()});};})();
+/* 遊戲內回饋＋遊玩紀錄（線上版注入）。
+   - 自動紀錄：每關開始/過關(星數、秒數、提示次數)/失敗/離開、碰到解鎖牆。
+   - 玩家回饋：💬 回饋按鈕（評分、快速標籤、文字），過關卡片上的一鍵評分，連續失敗時詢問卡在哪。
+   - 送到 gamesFeedback 雲端函式，Claude 之後彙整改良遊戲。不收集姓名、帳號等個資。 */
+(function(){
+var W=window.__WEB||{},F=window.__FBK||{};
+var API=F.api||'https://asia-east1-payfirebase.cloudfunctions.net/gamesFeedback/api/';
+var NN=W.nn||F.nn||'00',VER=F.ver||'',MODE=F.mode||'trial';
+var SID=Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
+var q=[],trail=[],cur={lv:0,t0:0,h:0,over:false},fails={},rated={};
+function now(){return Date.now();}
+function secs(){return cur.t0?Math.round((now()-cur.t0)/1000):0;}
+function ev(e,o){var x={e:e,lv:cur.lv,t:secs()};for(var k in o)x[k]=o[k];q.push(x);trail.push(x);if(trail.length>40)trail.shift();if(q.length>=25)flush();}
+function body(evts){return JSON.stringify({nn:NN,ver:VER,mode:MODE,sid:SID,ev:evts});}
+function flush(beacon){if(!q.length)return;var b=body(q.splice(0,q.length));
+ try{if(beacon&&navigator.sendBeacon&&navigator.sendBeacon(API+'events',new Blob([b],{type:'text/plain'})))return;}catch(e){}
+ try{fetch(API+'events',{method:'POST',headers:{'Content-Type':'text/plain'},body:b,keepalive:true}).catch(function(){});}catch(e){}}
+setInterval(flush,20000);
+addEventListener('pagehide',function(){if(cur.lv&&!cur.over)ev('leave');flush(true);});
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')flush(true);});
+
+/* ---- 掛到遊戲上（共用框架 K 或第 01 款的全域函式） ---- */
+function onLoad(n){n=+n;if(cur.lv&&!cur.over&&cur.lv!==n){if(secs()>=8)ev('quit');};else if(cur.lv===n&&!cur.over)ev('restart');
+ cur={lv:n,t0:now(),h:0,over:false};ev('load');}
+function onWin(stars){if(cur.over)return;cur.over=true;fails[cur.lv]=0;ev('win',{s:stars||0,h:cur.h});later(askRate,cur.lv);flush();}
+function onFail(){if(cur.over)return;cur.over=true;fails[cur.lv]=(fails[cur.lv]||0)+1;ev('fail',{h:cur.h,n:fails[cur.lv]});if(fails[cur.lv]===3)later(askStuck,cur.lv);}
+var G=window.__game&&window.__game.K;
+if(typeof K!=='undefined'&&K&&K.load)G=K;
+if(G&&G.load){
+ var L=G.load;G.load=function(n){onLoad(n);return L.apply(this,arguments);};
+ var Wn=G.win;G.win=function(s){var was=G.over;var r=Wn.apply(this,arguments);if(!was)onWin(s);return r;};
+ var Fl=G.fail;G.fail=function(){var was=G.over;var r=Fl.apply(this,arguments);if(!was)onFail();return r;};
+ if(G.lv)onLoad(G.lv);
+}else if(typeof loadLevel==='function'){
+ var L2=loadLevel;loadLevel=function(n){onLoad(n);return L2.apply(this,arguments);};
+ if(typeof win==='function'){var W2=win;win=function(){var r=W2.apply(this,arguments);var s=0;try{s=S.lv&&save.stars[S.lv]||0}catch(e){}onWin(s);return r;};}
+ if(typeof fail==='function'){var F2=fail;fail=function(){var r=F2.apply(this,arguments);onFail();return r;};}
+ try{if(S.lv)onLoad(S.lv);}catch(e){}
+}
+document.addEventListener('click',function(e){var t=e.target;if(t&&t.closest&&t.closest('#bHint'))cur.h++,ev('hint');},true);
+/* 試玩版碰到「需要解鎖碼」 */
+new MutationObserver(function(){var o=document.getElementById('webCta');if(o&&!o.hidden&&!o.__seen){o.__seen=1;ev('wall',{to:(cur.lv||0)+1});flush();}else if(o&&o.hidden)o.__seen=0;}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden'],childList:true});
+
+/* ---- 介面 ---- */
+var css='#fbkBtn{position:fixed;left:calc(8px + env(safe-area-inset-left));top:50%;transform:translateY(-50%);z-index:55;background:rgba(20,24,40,.78);color:#fff;border:0;border-radius:999px;padding:8px 11px;font:700 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}'+
+'#fbkOv{position:fixed;inset:0;z-index:90;background:rgba(10,14,28,.7);display:flex;align-items:center;justify-content:center;padding:14px}#fbkOv[hidden]{display:none}'+
+'#fbkOv .c{background:#fff;color:#1b2036;max-width:420px;width:100%;border-radius:18px;padding:18px;font:15px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.4);max-height:92vh;overflow:auto}'+
+'#fbkOv h2{margin:0 0 4px;font-size:19px}#fbkOv .sub{font-size:13px;color:#5d6380;margin-bottom:8px}'+
+'.fbkStars{display:flex;gap:4px;justify-content:center;margin:6px 0}.fbkStars button{font-size:30px;line-height:1;background:none;border:0;cursor:pointer;color:#c9cde0;padding:2px}.fbkStars button.on{color:#ffb300}'+
+'.fbkTags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.fbkTags button{border:2px solid #c9cde0;background:#fff;border-radius:999px;padding:5px 10px;font:600 13px system-ui,sans-serif;cursor:pointer;color:#1b2036}.fbkTags button.on{border-color:#5b3fa0;background:#efe9fb;color:#5b3fa0}'+
+'#fbkOv textarea{width:100%;box-sizing:border-box;min-height:84px;border:2px solid #c9cde0;border-radius:12px;padding:8px;font:15px system-ui,sans-serif;resize:vertical}'+
+'#fbkOv .row{display:flex;gap:8px;margin-top:10px}#fbkOv .row button{flex:1;padding:11px;border-radius:12px;border:0;font:700 15px system-ui,sans-serif;cursor:pointer}#fbkOv .p{background:#ff7a1a;color:#fff}#fbkOv .s{background:#eef0f6;color:#1b2036}#fbkMsg{min-height:1.3em;font-size:13px;margin-top:6px;color:#2e7d32}'+
+'.fbkQuick{margin:10px 0 2px;text-align:center;font:600 14px system-ui,sans-serif}.fbkQuick button{font-size:26px;background:none;border:0;cursor:pointer;padding:2px 6px}.fbkQuick small{display:block;font-weight:400;color:#5d6380;font-size:12px}';
+var st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
+var TAGS=['好玩','太難','太簡單','看不懂玩法','提示不夠','有 Bug','畫面卡頓','操作不順','想要更多關'];
+var ov=document.createElement('div');ov.id='fbkOv';ov.hidden=true;ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-labelledby','fbkH');
+ov.innerHTML='<div class="c"><h2 id="fbkH">💬 給遊戲的建議</h2><div class="sub" id="fbkSub"></div><div class="fbkStars" role="radiogroup" aria-label="評分"></div><div class="fbkTags"></div><textarea id="fbkTxt" maxlength="500" placeholder="哪裡卡住、哪裡不好玩、想要什麼新玩法？（請勿留姓名電話）"></textarea><div class="row"><button class="s" id="fbkNo">取消</button><button class="p" id="fbkGo">送出</button></div><div id="fbkMsg" role="status"></div></div>';
+document.body.appendChild(ov);
+var rating=0,tags={};
+var sb=ov.querySelector('.fbkStars');for(var i=1;i<=5;i++)(function(i){var b=document.createElement('button');b.type='button';b.textContent='★';b.setAttribute('aria-label',i+' 顆星');b.onclick=function(){rating=i;paint();};sb.appendChild(b);})(i);
+function paint(){[].forEach.call(sb.children,function(b,k){b.className=k<rating?'on':'';b.setAttribute('aria-pressed',k<rating);});}
+var tb=ov.querySelector('.fbkTags');TAGS.forEach(function(t){var b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=function(){tags[t]=!tags[t];b.className=tags[t]?'on':'';b.setAttribute('aria-pressed',!!tags[t]);};tb.appendChild(b);});
+function open(pre,kind){rating=0;tags={};paint();[].forEach.call(tb.children,function(b){b.className='';});
+ (pre||[]).forEach(function(t){tags[t]=true;[].forEach.call(tb.children,function(b){if(b.textContent===t)b.className='on';});});
+ ov.__kind=kind||'button';document.getElementById('fbkTxt').value='';document.getElementById('fbkMsg').textContent='';
+ document.getElementById('fbkSub').textContent=(W.name||F.name||'')+(cur.lv?'｜目前第 '+cur.lv+' 關':'')+'。你的意見會用來改良這款遊戲。';
+ ov.hidden=false;sb.firstChild.focus();}
+document.getElementById('fbkNo').onclick=function(){ov.hidden=true;};
+ov.addEventListener('keydown',function(e){if(e.key==='Escape')ov.hidden=true;});
+function sendFb(o){flush();o.nn=NN;o.ver=VER;o.mode=MODE;o.sid=SID;o.lv=cur.lv;o.trail=trail.slice(-25);
+ o.scr=innerWidth+'x'+innerHeight;o.touch='ontouchstart' in window;o.lang=navigator.language;
+ return fetch(API+'feedback',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(o)});}
+document.getElementById('fbkGo').onclick=function(){var txt=document.getElementById('fbkTxt').value.trim(),tl=Object.keys(tags).filter(function(k){return tags[k]}),m=document.getElementById('fbkMsg');
+ if(!rating&&!tl.length&&!txt){m.style.color='#c62828';m.textContent='請至少選個星數、標籤或寫幾個字';return;}
+ m.style.color='#5b3fa0';m.textContent='送出中…';
+ sendFb({kind:ov.__kind,rating:rating,tags:tl,text:txt}).then(function(r){if(!r.ok)throw 0;m.style.color='#2e7d32';m.textContent='收到了，謝謝你！我們會用它改良遊戲 🙌';setTimeout(function(){ov.hidden=true;},1400);},function(){m.style.color='#c62828';m.textContent='送出失敗，請稍後再試';});};
+var btn=document.createElement('button');btn.id='fbkBtn';btn.type='button';btn.textContent='💬 回饋';btn.setAttribute('aria-label','給遊戲建議');btn.onclick=function(){open();};document.body.appendChild(btn);
+
+/* 過關卡片上的一鍵評分（框架遊戲的 #endBody），每關每次頁面只問一次 */
+function host(){var c=document.getElementById('endBody'),o=document.getElementById('ovEnd');return c&&o&&!o.hidden?c:null;}
+function later(f,lv,k){k=k||0;if(host())return f(lv);if(k<8)setTimeout(function(){later(f,lv,k+1)},250);}
+function askRate(lv){if(rated[lv])return;var c=host();if(!c)return;rated[lv]=1;var d=document.createElement('div');d.className='fbkQuick';
+ d.innerHTML='這關好玩嗎？<br>'+[['😍',5],['🙂',4],['😐',3],['😫',2]].map(function(x){return '<button type="button" data-r="'+x[1]+'" aria-label="評分 '+x[1]+'">'+x[0]+'</button>'}).join('')+'<small>點一下就好，幫我們改良遊戲</small>';
+ d.onclick=function(e){var b=e.target.closest('button');if(!b)return;var r=+b.dataset.r;sendFb({kind:'quick',rating:r,tags:[],text:''}).catch(function(){});
+  d.innerHTML=r<=3?'謝謝！<button type="button" style="font:600 14px system-ui;color:#5b3fa0;text-decoration:underline">告訴我們哪裡不好玩</button>':'謝謝你的評分 🙌';var x=d.querySelector('button');if(x)x.onclick=function(){open([],'quick-more');};};
+ c.appendChild(d);}
+function askStuck(lv){var c=host();if(!c)return;var d=document.createElement('div');d.className='fbkQuick';
+ d.innerHTML='第 '+lv+' 關卡住了嗎？<br><button type="button" style="font:700 14px system-ui;background:#efe9fb;color:#5b3fa0;border-radius:10px;padding:6px 12px">告訴我們卡在哪</button>';
+ d.querySelector('button').onclick=function(){open(['太難'],'stuck');};c.appendChild(d);}
+window.__fbk={open:open,flush:flush,ev:ev};
+})();
 (function(){var W=window.__WEB,T=W.trial,KEY='webUnlock_'+W.nn;
 var st=document.createElement('style');st.textContent='#webBadge{position:fixed;top:8px;right:8px;z-index:60;background:rgba(20,24,40,.82);color:#fff;font:600 13px/1.2 system-ui,sans-serif;padding:7px 11px;border-radius:999px;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.3)}#webBadge b{color:#ffd54a}#webCta{position:fixed;inset:0;z-index:80;background:rgba(10,14,28,.78);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto}#webCta[hidden]{display:none}#webCta .c{background:#fff;color:#1b2036;max-width:420px;width:100%;border-radius:18px;padding:22px 20px;text-align:center;font:16px/1.6 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.4)}#webCta h2{margin:0 0 6px;font-size:22px}#webCta ul{text-align:left;margin:8px 0 12px;padding-left:22px}#webCta a,#webCta button{display:block;width:100%;box-sizing:border-box;margin:8px 0 0;padding:12px;border-radius:12px;font:700 16px system-ui,sans-serif;border:0;cursor:pointer;text-decoration:none}#webCta .p{background:#ff7a1a;color:#fff}#webCta .s{background:#eef0f6;color:#1b2036}#webCta form{display:flex;gap:8px;margin:12px 0 0}#webCta input{flex:1;min-width:0;font:700 18px monospace;letter-spacing:2px;text-transform:uppercase;padding:10px;border:2px solid #c9cde0;border-radius:12px;text-align:center}#webCta form button{width:auto;margin:0;background:#5b3fa0;color:#fff;white-space:nowrap}#webMsg{min-height:1.4em;font-size:14px;color:#c62828;margin-top:4px}';
 document.head.appendChild(st);
